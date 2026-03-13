@@ -1,75 +1,49 @@
-#include <network.hpp>
-#include <image.hpp>
-#include <torch/script.h>
-#include <opencv2/opencv.hpp>
+#include <torch/torch.h>
+#include "network.hpp"
+#include "image.hpp"
+#include <iostream>
+#include <vector>
+#include <fstream>
+#include <filesystem>
 
-int main(){
-	// std::cout << "This is not a test, this is rocknroll!!!";
+int main() {
+	torch::Device device(torch::kCPU);
+	if (torch::cuda::is_available()) {
+		device = torch::Device(torch::kCUDA);
+		std::cout << "Training on GPU" << std::endl;
+	}
 
+	DeerNet model;
+	model->to(device);
 
-	torch::Device device(torch::cuda::is_available() ? torch::kCUDA : torch::kCPU);
-
-	std::string dataset_path = "/path/to/imagenet/train";
-
-	// Initialize custom dataset and apply Stack transform to create batches
-	auto dataset = ImageFolderDataset(dataset_path)
-					.map(torch::data::transforms::Stack<>());
-
-	// CRITICAL: Use workers(8) or more for ImageNet to decode JPEGs on multiple CPU threads
-	auto data_loader = torch::data::make_data_loader<torch::data::samplers::RandomSampler>(
+	auto dataset = Cifar10Dataset("../data").map(torch::data::transforms::Stack<>());
+	auto loader = torch::data::make_data_loader<torch::data::samplers::RandomSampler>(
 		std::move(dataset),
-		torch::data::DataLoaderOptions().batch_size(128).workers(8)
+		torch::data::DataLoaderOptions().batch_size(64).workers(2)
 	);
 
-	DeerNet model = DeerNet(); // Assuming you use the ResNet from the previous step
-	model->to(device);
-	torch::optim::Adam optimizer(model->parameters(), torch::optim::AdamOptions(1e-3));
+	torch::optim::Adam optimizer(model->parameters(), torch::optim::AdamOptions(1e-4));
+	auto criterion = torch::nn::CrossEntropyLoss();
 
-	// Training Loop
-	for (int epoch = 1; epoch <= 90; ++epoch) {
-		model->train();
-		size_t batch_idx = 0;
-		
-		for (auto& batch : *data_loader) {
+	for (int epoch = 1; epoch <= 10; ++epoch) {
+		float total_loss = 0.0;
+		int batch_count = 0;
+
+		for (auto& batch : *loader) {
 			auto data = batch.data.to(device);
-			auto targets = batch.target.to(device);
+			auto target = batch.target.to(device);
 
 			optimizer.zero_grad();
 			auto output = model->forward(data);
-			auto loss = torch::nn::functional::cross_entropy(output, targets);
+			auto loss = criterion(output, target);
 			loss.backward();
 			optimizer.step();
 
-			if (batch_idx++ % 100 == 0) {
-				std::cout << "Epoch: " << epoch << " | Batch: " << batch_idx << " | Loss: " << loss.item<float>() << std::endl;
-			}
+			total_loss += loss.item<float>();
+			batch_count++;
 		}
+		std::cout << "Epoch: " << epoch << " | Loss: " << (total_loss / batch_count) << std::endl;
 	}
+
 	return 0;
-}
-
-float train_epoch(DeerNet& model, 
-					torch::data::StatelessDataLoader<torch::data::datasets::MapDataset<torch::data::datasets::MNIST, torch::data::transforms::Stack<>>, torch::data::samplers::RandomSampler>& loader, 
-					torch::optim::Optimizer& optimizer, 
-					torch::Device device) {
-
-	model->train(); // Set to training mode
-	float total_loss = 0;
-	int size = 0;
-
-	for (auto& batch : loader) {
-		auto data = batch.data.to(device);
-		auto targets = batch.target.to(device);
-
-		optimizer.zero_grad();               // Reset gradients
-		auto output = model->forward(data);  // Forward pass
-		auto loss = torch::nn::functional::cross_entropy(output, targets); // Loss
-		
-		loss.backward();                     // Backprop
-		optimizer.step();                    // Update weights
-
-		total_loss += loss.template item<float>();
-		size++;
-	}
-	return total_loss / size;
 }
