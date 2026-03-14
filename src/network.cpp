@@ -42,10 +42,18 @@ DeerNetImpl::DeerNetImpl(){
 	));
 
 	// Output
-	out = register_module("out", torch::nn::Linear(512, 1000));
+	out = register_module("out", torch::nn::Linear(512, 10));
 }
 
 torch::Tensor DeerNetImpl::forward(torch::Tensor x) {
+
+	x = torch::nn::functional::interpolate(
+		x,
+		torch::nn::functional::InterpolateFuncOptions()
+		.size(std::vector<int64_t>{224, 224})
+		.mode(torch::kBilinear)
+		.align_corners(false)
+	);
 
 	x = block1->forward(x);
 	x = block2->forward(x);
